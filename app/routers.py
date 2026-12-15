@@ -4,7 +4,7 @@ from sqlmodel import Session
 from app.core.security import get_current_user
 from app.core.database import get_session
 
-from app.schemas import ExerciseCreate, ExerciseRead, WorkoutCreate, WorkoutRead
+from app.schemas import ExerciseCreate, ExerciseFamilyRead, ExerciseRead, WorkoutCreate, WorkoutRead
 from app.services import exercises, workouts
 
 router = APIRouter()
@@ -25,8 +25,15 @@ def create_workout(
 ):
     try:
         return workouts.create_workout(session, user["id"], input)
-    except workouts.UnknownExerciseError:
-        raise HTTPException(status_code=422, detail="One or more exercises were not found.")
+    except workouts.InvalidWorkoutError as error:
+        raise HTTPException(status_code=422, detail=str(error))
+
+@router.get("/exercise-families", response_model=list[ExerciseFamilyRead])
+def get_exercise_families(
+    session: Session = Depends(get_session),
+    user: dict = Depends(get_current_user),
+):
+    return exercises.get_exercise_families(session, user["id"])
 
 @router.get("/exercises", response_model=list[ExerciseRead])
 def get_exercises(

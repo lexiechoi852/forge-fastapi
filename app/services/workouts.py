@@ -1,52 +1,69 @@
 import uuid
-from typing import Any, cast
 
-from sqlalchemy.orm import QueryableAttribute, selectinload
+from sqlalchemy.orm import selectinload
 from sqlmodel import Session, col, select
 
+from app.enums import TrackingType
 from app.models import Exercise, Workout, WorkoutExercise, WorkoutSet
 from app.schemas import WorkoutCreate, WorkoutExerciseCreate, WorkoutSetCreate
+from app.services.exercises import visible_to
+from app.services.orm import relationship_attr
 
 
-class UnknownExerciseError(Exception):
+class InvalidWorkoutError(Exception):
+    """The workout breaks a rule of the exercises it uses; the message says which."""
+
+
+class UnknownExerciseError(InvalidWorkoutError):
     """A workout referenced an exercise that does not exist or belongs to another user."""
 
-
-def _relationship(attribute: object) -> QueryableAttribute[Any]:
-    # SQLModel types a relationship as its loaded value (list[...] or a model),
-    # but on the class it is the SQLAlchemy attribute that loader options need.
-    return cast(QueryableAttribute[Any], attribute)
+    def __init__(self):
+        super().__init__("One or more exercises were not found.")
 
 
 def get_workouts(session: Session, user_id: uuid.UUID) -> list[Workout]:
-    workout_exercises = selectinload(_relationship(Workout.workout_exercises))
+    workout_exercises = selectinload(relationship_attr(Workout.workout_exercises))
     statement = (
         select(Workout)
         .where(Workout.user_id == user_id)
         .order_by(col(Workout.date).desc())
         .options(
-            workout_exercises.selectinload(_relationship(WorkoutExercise.exercise)),
-            workout_exercises.selectinload(_relationship(WorkoutExercise.workout_sets)),
+            workout_exercises.selectinload(relationship_attr(WorkoutExercise.exercise)),
+            workout_exercises.selectinload(relationship_attr(WorkoutExercise.workout_sets)),
         )
     )
     return list(session.exec(statement).all())
 
 
-def _check_exercises_are_owned(session: Session, user_id: uuid.UUID, input: WorkoutCreate):
+def _check_against_exercises(session: Session, user_id: uuid.UUID, input: WorkoutCreate):
     requested_ids = {exercise.exercise_id for exercise in input.exercises}
     if not requested_ids:
         return
-    statement = select(Exercise.id).where(
-        col(Exercise.id).in_(requested_ids),
-        Exercise.user_id == user_id,
+    statement = (
+        select(Exercise)
+        .where(col(Exercise.id).in_(requested_ids), visible_to(user_id))
+        .options(selectinload(relationship_attr(Exercise.loads)))
     )
-    owned_ids = set(session.exec(statement).all())
-    if owned_ids != requested_ids:
+    found = {exercise.id: exercise for exercise in session.exec(statement).all()}
+    if set(found) != requested_ids:
         raise UnknownExerciseError()
+
+    for entry in input.exercises:
+        exercise = found[entry.exercise_id]
+        allowed_loads = {load.load_type for load in exercise.loads}
+        if entry.load_type is not None and entry.load_type not in allowed_loads:
+            raise InvalidWorkoutError(f"{exercise.name} can't be done with {entry.load_type.value}.")
+
+        for number, workout_set in enumerate(entry.sets, start=1):
+            if exercise.tracking_type == TrackingType.REPS:
+                if workout_set.reps is None or workout_set.duration is not None:
+                    raise InvalidWorkoutError(f"{exercise.name} set {number}: enter reps, not a time.")
+            elif workout_set.duration is None or workout_set.reps is not None:
+                raise InvalidWorkoutError(f"{exercise.name} set {number}: enter a time in seconds, not reps.")
 
 
 def create_workout(session: Session, user_id: uuid.UUID, input: WorkoutCreate):
-    _check_exercises_are_owned(session, user_id, input)
+    _check_against_exercises(session, user_id, input)
     workout = _build_workout(user_id, input)
     session.add(workout)
 
@@ -85,6 +102,7 @@ def _build_workout_exercise(workout_id: uuid.UUID, input: WorkoutExerciseCreate)
     return WorkoutExercise(
         exercise_id=input.exercise_id,
         notes=input.notes,
+        load_type=input.load_type,
         workout_id=workout_id
     )
 
@@ -94,5 +112,6 @@ def _build_workout_set(workout_exercise_id: uuid.UUID, position: int, input: Wor
         position=position,
         reps=input.reps,
         duration=input.duration,
+        weight_kg=input.weight_kg,
         workout_exercise_id=workout_exercise_id
     )

@@ -1,12 +1,23 @@
 import datetime
 import uuid
+from decimal import Decimal
 
 import pytest
 
 from app.core.database import get_session
-from app.enums import ActivityType, LoadType, TrackingType
+from sqlalchemy.dialects import postgresql
+
+from app.enums import ActivityType, LoadType, MuscleGroup, MuscleRole, TrackingType
 from app.main import app
-from app.models import Exercise, ExerciseFamily, Workout, WorkoutExercise, WorkoutSet
+from app.models import (
+    Exercise,
+    ExerciseFamily,
+    ExerciseLoad,
+    ExerciseMuscle,
+    Workout,
+    WorkoutExercise,
+    WorkoutSet,
+)
 from app.services import exercises, workouts
 
 
@@ -85,22 +96,51 @@ def test_exercises_are_listed_without_user_id(client, make_token, monkeypatch):
     ]
 
 
+def make_exercise(
+    exercise_id=None,
+    name="Back squat",
+    tracking_type=TrackingType.REPS,
+    load_types=(LoadType.BODYWEIGHT,),
+    user_id=None,
+    family=None,
+    muscles=(),
+):
+    """A variation as the database would return it; user_id None means built-in."""
+    family = family or ExerciseFamily(id=uuid.uuid4(), name="Squat", position=1)
+    exercise_id = exercise_id or uuid.uuid4()
+    return Exercise(
+        id=exercise_id,
+        name=name,
+        description=None,
+        tracking_type=tracking_type,
+        family_id=family.id,
+        family=family,
+        user_id=user_id,
+        loads=[
+            ExerciseLoad(exercise_id=exercise_id, load_type=load, position=position)
+            for position, load in enumerate(load_types, start=1)
+        ],
+        muscles=[ExerciseMuscle(exercise_id=exercise_id, muscle=m, role=r) for m, r in muscles],
+    )
+
+
 class RecordingSession:
-    def __init__(self, owned_exercise_ids=(), family_ids=()):
+    def __init__(self, known_exercises=(), family_ids=()):
         self.added = []
         self.statements = []
-        self.owned_exercise_ids = list(owned_exercise_ids)
+        # What any SELECT returns: the variations the query is allowed to see.
+        self.known_exercises = list(known_exercises)
         self.family_ids = set(family_ids)
 
     def get(self, model, id):
         if model is ExerciseFamily and id in self.family_ids:
-            return ExerciseFamily(id=id, name="Squat")
+            return ExerciseFamily(id=id, name="Squat", position=1)
         return None
 
     def exec(self, statement):
         self.statements.append(statement)
-        owned = self.owned_exercise_ids
-        return type("Result", (), {"all": lambda self: owned})()
+        rows = self.known_exercises
+        return type("Result", (), {"all": lambda self: rows})()
 
     def add(self, obj):
         self.added.append(obj)
@@ -120,8 +160,8 @@ class RecordingSession:
 
 @pytest.fixture
 def use_session(client):
-    def _install(owned_exercise_ids=(), family_ids=()):
-        session = RecordingSession(owned_exercise_ids, family_ids)
+    def _install(known_exercises=(), family_ids=()):
+        session = RecordingSession(known_exercises, family_ids)
         app.dependency_overrides[get_session] = lambda: session
         return session
 
@@ -149,7 +189,7 @@ def test_created_workout_keeps_its_activity_type(client, make_token, use_session
 
 
 def test_workout_with_an_unowned_exercise_is_rejected(client, make_token, use_session):
-    session = use_session(owned_exercise_ids=[])
+    session = use_session(known_exercises=[])
 
     response = client.post("/workouts", headers=auth(make_token()), json=workout_body(uuid.uuid4()))
 
@@ -158,18 +198,24 @@ def test_workout_with_an_unowned_exercise_is_rejected(client, make_token, use_se
     assert session.added == []
 
 
-def test_ownership_check_queries_only_the_callers_exercises(client, make_token, use_session):
+def compiled(statement):
+    return str(statement.compile(dialect=postgresql.dialect()))
+
+
+def test_workout_check_sees_the_callers_and_built_in_exercises(client, make_token, use_session):
     user_id = uuid.uuid4()
-    exercise_id = uuid.uuid4()
-    session = use_session(owned_exercise_ids=[exercise_id])
+    exercise = make_exercise()
+    exercise_id = exercise.id
+    session = use_session(known_exercises=[exercise])
 
     response = client.post(
         "/workouts", headers=auth(make_token(sub=str(user_id))), json=workout_body(exercise_id)
     )
 
     assert response.status_code == 201
-    [ownership_query] = session.statements
-    assert user_id in ownership_query.compile().params.values()
+    [visibility_query] = session.statements
+    assert user_id in visibility_query.compile().params.values()
+    assert "exercise.user_id IS NULL" in compiled(visibility_query)
     assert any(
         isinstance(obj, WorkoutExercise) and obj.exercise_id == exercise_id for obj in session.added
     )
@@ -238,9 +284,9 @@ def test_invalid_exercise_names_are_rejected(client, make_token, use_session, na
 
 
 def test_sets_are_numbered_in_the_order_they_were_sent(client, make_token, use_session):
-    exercise_id = uuid.uuid4()
-    session = use_session(owned_exercise_ids=[exercise_id])
-    body = workout_body(exercise_id)
+    exercise = make_exercise()
+    session = use_session(known_exercises=[exercise])
+    body = workout_body(exercise.id)
     body["exercises"][0]["sets"] = [{"reps": 10}, {"reps": 8}, {"reps": 6}]
 
     response = client.post("/workouts", headers=auth(make_token()), json=body)
@@ -248,3 +294,128 @@ def test_sets_are_numbered_in_the_order_they_were_sent(client, make_token, use_s
     assert response.status_code == 201
     saved_sets = [obj for obj in session.added if isinstance(obj, WorkoutSet)]
     assert [(s.position, s.reps) for s in saved_sets] == [(1, 10), (2, 8), (3, 6)]
+
+
+def test_equipment_and_weight_are_saved(client, make_token, use_session):
+    split_squat = make_exercise(name="Bulgarian split squat", load_types=(LoadType.BODYWEIGHT, LoadType.DUMBBELL))
+    session = use_session(known_exercises=[split_squat])
+    body = workout_body(split_squat.id)
+    body["exercises"][0]["load_type"] = "dumbbell"
+    body["exercises"][0]["sets"] = [{"reps": 8, "weight_kg": 22.5}, {"reps": 8}]
+
+    response = client.post("/workouts", headers=auth(make_token()), json=body)
+
+    assert response.status_code == 201
+    [entry] = [obj for obj in session.added if isinstance(obj, WorkoutExercise)]
+    assert entry.load_type == LoadType.DUMBBELL
+    saved_sets = [obj for obj in session.added if isinstance(obj, WorkoutSet)]
+    assert [s.weight_kg for s in saved_sets] == [Decimal("22.5"), None]
+
+
+def test_equipment_the_variation_does_not_allow_is_rejected(client, make_token, use_session):
+    split_squat = make_exercise(name="Bulgarian split squat", load_types=(LoadType.BODYWEIGHT, LoadType.DUMBBELL))
+    session = use_session(known_exercises=[split_squat])
+    body = workout_body(split_squat.id)
+    body["exercises"][0]["load_type"] = "machine"
+
+    response = client.post("/workouts", headers=auth(make_token()), json=body)
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": "Bulgarian split squat can't be done with machine."}
+    assert session.added == []
+
+
+@pytest.mark.parametrize("weight_kg", [-1, 10000, 22.555])
+def test_invalid_weights_are_rejected(client, make_token, use_session, weight_kg):
+    exercise = make_exercise()
+    session = use_session(known_exercises=[exercise])
+    body = workout_body(exercise.id)
+    body["exercises"][0]["sets"] = [{"reps": 5, "weight_kg": weight_kg}]
+
+    response = client.post("/workouts", headers=auth(make_token()), json=body)
+
+    assert response.status_code == 422
+    assert session.added == []
+
+
+@pytest.mark.parametrize(
+    ("tracking_type", "workout_set", "detail"),
+    [
+        (TrackingType.REPS, {"duration": 30}, "Back squat set 1: enter reps, not a time."),
+        (TrackingType.REPS, {"reps": 5, "duration": 30}, "Back squat set 1: enter reps, not a time."),
+        (TrackingType.REPS, {}, "Back squat set 1: enter reps, not a time."),
+        (TrackingType.DURATION, {"reps": 5}, "Back squat set 1: enter a time in seconds, not reps."),
+        (TrackingType.DURATION, {}, "Back squat set 1: enter a time in seconds, not reps."),
+    ],
+)
+def test_sets_must_match_how_the_variation_is_tracked(
+    client, make_token, use_session, tracking_type, workout_set, detail
+):
+    exercise = make_exercise(tracking_type=tracking_type)
+    session = use_session(known_exercises=[exercise])
+    body = workout_body(exercise.id)
+    body["exercises"][0]["sets"] = [workout_set]
+
+    response = client.post("/workouts", headers=auth(make_token()), json=body)
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": detail}
+    assert session.added == []
+
+
+def test_timed_sets_are_accepted_for_timed_variations(client, make_token, use_session):
+    plank = make_exercise(name="High plank", tracking_type=TrackingType.DURATION)
+    session = use_session(known_exercises=[plank])
+    body = workout_body(plank.id)
+    body["exercises"][0]["sets"] = [{"duration": 45}]
+
+    response = client.post("/workouts", headers=auth(make_token()), json=body)
+
+    assert response.status_code == 201
+    [saved_set] = [obj for obj in session.added if isinstance(obj, WorkoutSet)]
+    assert (saved_set.reps, saved_set.duration) == (None, 45)
+
+
+def test_exercise_families_group_variations_with_muscles_and_equipment(client, make_token, use_session):
+    user_id = uuid.uuid4()
+    squat = ExerciseFamily(id=uuid.uuid4(), name="Squat", description="Sit down.", position=1)
+    core = ExerciseFamily(id=uuid.uuid4(), name="Core", description=None, position=8)
+    split_squat = make_exercise(
+        name="Bulgarian split squat",
+        family=squat,
+        load_types=(LoadType.BODYWEIGHT, LoadType.DUMBBELL),
+        muscles=[
+            (MuscleGroup.CALVES, MuscleRole.SECONDARY),
+            (MuscleGroup.GLUTES, MuscleRole.PRIMARY),
+            (MuscleGroup.QUADS, MuscleRole.PRIMARY),
+        ],
+    )
+    my_squat = make_exercise(name="Tempo squat", family=squat, user_id=user_id)
+    plank = make_exercise(name="High plank", family=core, tracking_type=TrackingType.DURATION)
+    # The query orders rows by family position, then name.
+    session = use_session(known_exercises=[split_squat, my_squat, plank])
+
+    response = client.get("/exercise-families", headers=auth(make_token(sub=str(user_id))))
+
+    assert response.status_code == 200
+    [squat_body, core_body] = response.json()
+    assert (squat_body["name"], squat_body["description"]) == ("Squat", "Sit down.")
+    assert [v["name"] for v in squat_body["variations"]] == ["Bulgarian split squat", "Tempo squat"]
+    assert squat_body["variations"][0] == {
+        "id": str(split_squat.id),
+        "name": "Bulgarian split squat",
+        "description": None,
+        "tracking_type": "reps",
+        "is_custom": False,
+        "load_types": ["bodyweight", "dumbbell"],
+        "primary_muscles": ["quads", "glutes"],
+        "secondary_muscles": ["calves"],
+    }
+    assert squat_body["variations"][1]["is_custom"] is True
+    assert [v["name"] for v in core_body["variations"]] == ["High plank"]
+    assert "user_id" not in response.text
+
+    [catalog_query] = session.statements
+    assert user_id in catalog_query.compile().params.values()
+    assert "exercise.user_id IS NULL" in compiled(catalog_query)
+    assert "ORDER BY exercise_family.position, exercise.name" in compiled(catalog_query)

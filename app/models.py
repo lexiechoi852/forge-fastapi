@@ -40,11 +40,17 @@ class Workout(SQLModel, table=True):
 
 class ExerciseFamily(SQLModel, table=True):
     __tablename__ = "exercise_family"  # pyright: ignore[reportAssignmentType]  (SQLModel types this as declared_attr)
-    __table_args__ = (UniqueConstraint("name", name="uq_exercise_family_name"),)
+    __table_args__ = (
+        UniqueConstraint("name", name="uq_exercise_family_name"),
+        UniqueConstraint("position", name="uq_exercise_family_position"),
+        CheckConstraint("position >= 1", name="ck_exercise_family_position_positive"),
+    )
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     name: str
     description: str | None = Field(default=None, sa_type=TEXT)
+    # Display order: training order (Squat, Lunge, Hinge, pushes, pulls, Core).
+    position: int
 
     exercises: list["Exercise"] = Relationship(back_populates="family")
 

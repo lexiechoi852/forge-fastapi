@@ -1,18 +1,22 @@
 import datetime
 import uuid
+from decimal import Decimal
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
-from app.enums import ActivityType, LoadType, TrackingType
+from app.enums import ActivityType, LoadType, MuscleGroup, TrackingType
 
 class WorkoutSetCreate(BaseModel):
     reps: int | None = Field(default=None, gt=0)
     duration: int | None = Field(default=None, gt=0)
+    weight_kg: Decimal | None = Field(default=None, ge=0, max_digits=6, decimal_places=2)
 
 class WorkoutExerciseCreate(BaseModel):
     exercise_id: uuid.UUID
     notes: str | None = None
+    # The equipment used this time; must be one the variation allows.
+    load_type: LoadType | None = None
     sets: list[WorkoutSetCreate] = Field(default_factory=list)
 
 class WorkoutCreate(BaseModel):
@@ -44,18 +48,38 @@ class ExerciseRead(BaseModel):
     description: str | None
     tracking_type: TrackingType
 
+class VariationRead(BaseModel):
+    id: uuid.UUID
+    name: str
+    description: str | None
+    tracking_type: TrackingType
+    is_custom: bool
+    load_types: list[LoadType]
+    primary_muscles: list[MuscleGroup]
+    secondary_muscles: list[MuscleGroup]
+
+class ExerciseFamilyRead(BaseModel):
+    id: uuid.UUID
+    name: str
+    description: str | None
+    variations: list[VariationRead]
+
 class WorkoutSetRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    position: int
     reps: int | None
     duration: int | None
+    # Sent as a JSON number (pydantic would send a Decimal as a string).
+    weight_kg: float | None
 
 class WorkoutExerciseRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
     notes: str | None
+    load_type: LoadType | None
     exercise: ExerciseRead
     sets: list[WorkoutSetRead] = Field(validation_alias="workout_sets")
 
