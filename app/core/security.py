@@ -1,3 +1,5 @@
+import uuid
+from urllib.parse import urlsplit
 
 from fastapi import Depends, HTTPException, status
 import jwt
@@ -18,6 +20,9 @@ if not NEON_AUTH_BASE_URL:
 if not NEON_AUTH_JWKS_URL:
     raise RuntimeError("NEON_AUTH_JWKS_URL is not set")
 
+_base_url = urlsplit(NEON_AUTH_BASE_URL)
+NEON_AUTH_ISSUER = f"{_base_url.scheme}://{_base_url.netloc}"
+
 jwks_client = PyJWKClient(NEON_AUTH_JWKS_URL)
 
 security = HTTPBearer()
@@ -31,8 +36,9 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(securit
         payload = jwt.decode(
             token,
             signing_key.key,
-            algorithms=["RS256"],
-            issuer=NEON_AUTH_BASE_URL,
+            algorithms=["EdDSA"],
+            issuer=NEON_AUTH_ISSUER,
+            audience=NEON_AUTH_ISSUER,
         )
 
     except jwt.PyJWTError:
@@ -41,12 +47,12 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(securit
             detail="Invalid authentication credentials",
         )
 
-    user_id = payload.get("sub")
-
-    if not user_id:
+    try:
+        user_id = uuid.UUID(str(payload.get("sub", "")))
+    except ValueError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token does not contain a user ID",
+            detail="Token does not contain a valid user ID",
         )
 
     return {"id": user_id}

@@ -5,7 +5,7 @@ from app.core.security import get_current_user
 from app.core.database import get_session
 
 from app.schemas import ExerciseCreate, WorkoutCreate
-from app.services import workouts
+from app.services import exercises, workouts
 
 router = APIRouter()
 
@@ -31,4 +31,4 @@ def create_exercise(
     session: Session = Depends(get_session),
     user: dict = Depends(get_current_user),
 ):
-    
+    return exercises.create_exercise(session, user["id"], input)

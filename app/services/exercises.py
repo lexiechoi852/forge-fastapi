@@ -15,8 +15,9 @@ def create_exercise(session: Session, user_id: uuid.UUID, input: ExerciseCreate)
     )
 
     session.add(exercise)
-    session.flush()
-    
+    session.commit()
+    session.refresh(exercise)
+
     return exercise
 
 def get_exercises(session: Session, user_id: uuid.UUID) -> list[Exercise]:
