@@ -1,7 +1,8 @@
 import datetime
 import uuid
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.enums import ActivityType, TrackingType
 
@@ -21,7 +22,7 @@ class WorkoutCreate(BaseModel):
     exercises: list[WorkoutExerciseCreate] = Field(default_factory=list)
 
 class ExerciseCreate(BaseModel):
-    name: str
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
     description: str | None = None
     tracking_type: TrackingType
 

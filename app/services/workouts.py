@@ -4,9 +4,12 @@ from typing import Any, cast
 from sqlalchemy.orm import QueryableAttribute, selectinload
 from sqlmodel import Session, col, select
 
-from app.models import Workout, WorkoutExercise, WorkoutSet
+from app.models import Exercise, Workout, WorkoutExercise, WorkoutSet
 from app.schemas import WorkoutCreate, WorkoutExerciseCreate, WorkoutSetCreate
 
+
+class UnknownExerciseError(Exception):
+    """A workout referenced an exercise that does not exist or belongs to another user."""
 
 
 def _relationship(attribute: object) -> QueryableAttribute[Any]:
@@ -29,7 +32,21 @@ def get_workouts(session: Session, user_id: uuid.UUID) -> list[Workout]:
     return list(session.exec(statement).all())
 
 
+def _check_exercises_are_owned(session: Session, user_id: uuid.UUID, input: WorkoutCreate):
+    requested_ids = {exercise.exercise_id for exercise in input.exercises}
+    if not requested_ids:
+        return
+    statement = select(Exercise.id).where(
+        col(Exercise.id).in_(requested_ids),
+        Exercise.user_id == user_id,
+    )
+    owned_ids = set(session.exec(statement).all())
+    if owned_ids != requested_ids:
+        raise UnknownExerciseError()
+
+
 def create_workout(session: Session, user_id: uuid.UUID, input: WorkoutCreate):
+    _check_exercises_are_owned(session, user_id, input)
     workout = _build_workout(user_id, input)
     session.add(workout)
 

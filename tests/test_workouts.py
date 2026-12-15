@@ -1,6 +1,8 @@
 import datetime
 import uuid
 
+import pytest
+
 from app.core.database import get_session
 from app.enums import ActivityType, TrackingType
 from app.main import app
@@ -82,8 +84,15 @@ def test_exercises_are_listed_without_user_id(client, make_token, monkeypatch):
 
 
 class RecordingSession:
-    def __init__(self):
+    def __init__(self, owned_exercise_ids=()):
         self.added = []
+        self.statements = []
+        self.owned_exercise_ids = list(owned_exercise_ids)
+
+    def exec(self, statement):
+        self.statements.append(statement)
+        owned = self.owned_exercise_ids
+        return type("Result", (), {"all": lambda self: owned})()
 
     def add(self, obj):
         self.added.append(obj)
@@ -101,16 +110,85 @@ class RecordingSession:
         pass
 
 
-def test_created_workout_keeps_its_activity_type(client, make_token):
-    session = RecordingSession()
-    app.dependency_overrides[get_session] = lambda: session
+@pytest.fixture
+def use_session(client):
+    def _install(owned_exercise_ids=()):
+        session = RecordingSession(owned_exercise_ids)
+        app.dependency_overrides[get_session] = lambda: session
+        return session
 
-    response = client.post(
-        "/workouts",
-        headers=auth(make_token()),
-        json={"date": "2026-12-15", "activity_type": "bouldering", "exercises": []},
-    )
+    return _install
 
-    assert response.status_code == 200
+
+def workout_body(*exercise_ids):
+    return {
+        "date": "2026-12-15",
+        "activity_type": "bouldering",
+        "exercises": [{"exercise_id": str(i), "sets": [{"reps": 5}]} for i in exercise_ids],
+    }
+
+
+def test_created_workout_keeps_its_activity_type(client, make_token, use_session):
+    session = use_session()
+
+    response = client.post("/workouts", headers=auth(make_token()), json=workout_body())
+
+    assert response.status_code == 201
+    assert response.json()["activity_type"] == "bouldering"
+    assert "user_id" not in response.json()
     [workout] = session.added
     assert workout.activity_type == ActivityType.BOULDERING
+
+
+def test_workout_with_an_unowned_exercise_is_rejected(client, make_token, use_session):
+    session = use_session(owned_exercise_ids=[])
+
+    response = client.post("/workouts", headers=auth(make_token()), json=workout_body(uuid.uuid4()))
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": "One or more exercises were not found."}
+    assert session.added == []
+
+
+def test_ownership_check_queries_only_the_callers_exercises(client, make_token, use_session):
+    user_id = uuid.uuid4()
+    exercise_id = uuid.uuid4()
+    session = use_session(owned_exercise_ids=[exercise_id])
+
+    response = client.post(
+        "/workouts", headers=auth(make_token(sub=str(user_id))), json=workout_body(exercise_id)
+    )
+
+    assert response.status_code == 201
+    [ownership_query] = session.statements
+    assert user_id in ownership_query.compile().params.values()
+    assert any(
+        isinstance(obj, WorkoutExercise) and obj.exercise_id == exercise_id for obj in session.added
+    )
+
+
+def test_created_exercise_is_trimmed_and_hides_user_id(client, make_token, use_session):
+    session = use_session()
+
+    response = client.post(
+        "/exercises", headers=auth(make_token()), json={"name": "  Squat  ", "tracking_type": "reps"}
+    )
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["name"] == "Squat"
+    assert "user_id" not in body
+    [exercise] = session.added
+    assert exercise.name == "Squat"
+
+
+@pytest.mark.parametrize("name", ["", "   ", "x" * 101])
+def test_invalid_exercise_names_are_rejected(client, make_token, use_session, name):
+    session = use_session()
+
+    response = client.post(
+        "/exercises", headers=auth(make_token()), json={"name": name, "tracking_type": "reps"}
+    )
+
+    assert response.status_code == 422
+    assert session.added == []
