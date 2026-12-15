@@ -38,8 +38,8 @@ def build_workout(user_id):
                 exercise_id=bench.id,
                 exercise=bench,
                 workout_sets=[
-                    WorkoutSet(id=uuid.uuid4(), reps=8, workout_exercise_id=entry_id),
-                    WorkoutSet(id=uuid.uuid4(), reps=6, workout_exercise_id=entry_id),
+                    WorkoutSet(id=uuid.uuid4(), position=1, reps=8, workout_exercise_id=entry_id),
+                    WorkoutSet(id=uuid.uuid4(), position=2, reps=6, workout_exercise_id=entry_id),
                 ],
             )
         ],
@@ -192,3 +192,16 @@ def test_invalid_exercise_names_are_rejected(client, make_token, use_session, na
 
     assert response.status_code == 422
     assert session.added == []
+
+
+def test_sets_are_numbered_in_the_order_they_were_sent(client, make_token, use_session):
+    exercise_id = uuid.uuid4()
+    session = use_session(owned_exercise_ids=[exercise_id])
+    body = workout_body(exercise_id)
+    body["exercises"][0]["sets"] = [{"reps": 10}, {"reps": 8}, {"reps": 6}]
+
+    response = client.post("/workouts", headers=auth(make_token()), json=body)
+
+    assert response.status_code == 201
+    saved_sets = [obj for obj in session.added if isinstance(obj, WorkoutSet)]
+    assert [(s.position, s.reps) for s in saved_sets] == [(1, 10), (2, 8), (3, 6)]

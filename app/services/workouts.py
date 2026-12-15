@@ -58,8 +58,8 @@ def create_workout(session: Session, user_id: uuid.UUID, input: WorkoutCreate):
             session.add(workout_exercise)
             session.flush()
 
-            for set in exercise.sets:
-                workout_set = _build_workout_set(workout_exercise.id, set)
+            for position, set in enumerate(exercise.sets, start=1):
+                workout_set = _build_workout_set(workout_exercise.id, position, set)
                 session.add(workout_set)
 
         session.commit()
@@ -89,8 +89,9 @@ def _build_workout_exercise(workout_id: uuid.UUID, input: WorkoutExerciseCreate)
     )
 
 
-def _build_workout_set(workout_exercise_id: uuid.UUID, input: WorkoutSetCreate):
+def _build_workout_set(workout_exercise_id: uuid.UUID, position: int, input: WorkoutSetCreate):
     return WorkoutSet(
+        position=position,
         reps=input.reps,
         duration=input.duration,
         workout_exercise_id=workout_exercise_id
