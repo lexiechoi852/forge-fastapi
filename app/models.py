@@ -53,9 +53,9 @@ class WorkoutExercise(SQLModel, table=True):
     notes: str | None = Field(sa_type=TEXT, default=None)
 
     workout_id: uuid.UUID = Field(foreign_key="workout.id", index=True)
-    workout: Workout = Relationship(back_populates="workout_exercises")
+    workout: "Workout" = Relationship(back_populates="workout_exercises")
     exercise_id: uuid.UUID = Field(foreign_key="exercise.id", index=True)
-    exercise: Exercise =  Relationship(back_populates="workout_exercises")
+    exercise: "Exercise" = Relationship(back_populates="workout_exercises")
     workout_sets: list['WorkoutSet'] = Relationship(back_populates="workout_exercise")
 
 class WorkoutSet(SQLModel, table=True):
@@ -66,7 +66,7 @@ class WorkoutSet(SQLModel, table=True):
     duration: int | None = Field(default=None)
 
     workout_exercise_id: uuid.UUID = Field(foreign_key="workout_exercise.id", index=True)
-    workout_exercise: WorkoutExercise = Relationship(back_populates="workout_sets")
+    workout_exercise: "WorkoutExercise" = Relationship(back_populates="workout_sets")
 
 
 
