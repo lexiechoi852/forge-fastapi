@@ -41,4 +41,7 @@ def create_exercise(
     session: Session = Depends(get_session),
     user: dict = Depends(get_current_user),
 ):
-    return exercises.create_exercise(session, user["id"], input)
+    try:
+        return exercises.create_exercise(session, user["id"], input)
+    except exercises.UnknownFamilyError:
+        raise HTTPException(status_code=422, detail="Exercise family not found.")

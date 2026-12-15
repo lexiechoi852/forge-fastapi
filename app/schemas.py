@@ -2,9 +2,9 @@ import datetime
 import uuid
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
-from app.enums import ActivityType, TrackingType
+from app.enums import ActivityType, LoadType, TrackingType
 
 class WorkoutSetCreate(BaseModel):
     reps: int | None = Field(default=None, gt=0)
@@ -25,6 +25,16 @@ class ExerciseCreate(BaseModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
     description: str | None = None
     tracking_type: TrackingType
+    family_id: uuid.UUID
+    # Equipment this variation can be done with; the first one is the default.
+    load_types: list[LoadType] = Field(min_length=1)
+
+    @field_validator("load_types")
+    @classmethod
+    def load_types_are_unique(cls, value: list[LoadType]) -> list[LoadType]:
+        if len(set(value)) != len(value):
+            raise ValueError("Each load type may appear only once.")
+        return value
 
 class ExerciseRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)

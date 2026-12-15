@@ -2,7 +2,6 @@ import datetime
 import uuid
 from decimal import Decimal
 from enum import Enum
-from typing import Optional
 
 from sqlalchemy import TEXT, UUID, CheckConstraint, Column, Table, UniqueConstraint
 from sqlmodel import Field, Relationship, SQLModel
@@ -74,13 +73,32 @@ class Exercise(SQLModel, table=True):
         ),
     )
 
-    family_id: uuid.UUID | None = Field(default=None, foreign_key="exercise_family.id", index=True)
-    family: Optional["ExerciseFamily"] = Relationship(back_populates="exercises")
-    load_type: LoadType | None = Field(default=None, sa_type=_pg_enum(LoadType, "load_type"))
+    family_id: uuid.UUID = Field(foreign_key="exercise_family.id", index=True)
+    family: "ExerciseFamily" = Relationship(back_populates="exercises")
 
     user_id: uuid.UUID | None = Field(default=None, foreign_key="neon_auth.user.id", index=True)
     workout_exercises: list["WorkoutExercise"] = Relationship(back_populates="exercise")
     muscles: list["ExerciseMuscle"] = Relationship(back_populates="exercise", cascade_delete=True)
+    loads: list["ExerciseLoad"] = Relationship(
+        back_populates="exercise",
+        cascade_delete=True,
+        sa_relationship_kwargs={"order_by": "ExerciseLoad.position"},
+    )
+
+
+class ExerciseLoad(SQLModel, table=True):
+    # Equipment a variation can be done with. Position 1 is the default.
+    __tablename__ = "exercise_load"  # pyright: ignore[reportAssignmentType]  (SQLModel types this as declared_attr)
+    __table_args__ = (
+        UniqueConstraint("exercise_id", "position", name="uq_exercise_load_exercise_id_position"),
+        CheckConstraint("position >= 1", name="ck_exercise_load_position_positive"),
+    )
+
+    exercise_id: uuid.UUID = Field(foreign_key="exercise.id", primary_key=True, ondelete="CASCADE")
+    load_type: LoadType = Field(primary_key=True, sa_type=_pg_enum(LoadType, "load_type"))
+    position: int
+
+    exercise: "Exercise" = Relationship(back_populates="loads")
 
 
 class ExerciseMuscle(SQLModel, table=True):
@@ -103,6 +121,8 @@ class WorkoutExercise(SQLModel, table=True):
     workout: "Workout" = Relationship(back_populates="workout_exercises")
     exercise_id: uuid.UUID = Field(foreign_key="exercise.id", index=True)
     exercise: "Exercise" = Relationship(back_populates="workout_exercises")
+    # The equipment used this time; NULL when it was not recorded.
+    load_type: LoadType | None = Field(default=None, sa_type=_pg_enum(LoadType, "load_type"))
     workout_sets: list['WorkoutSet'] = Relationship(
         back_populates="workout_exercise",
         sa_relationship_kwargs={"order_by": "WorkoutSet.position"},

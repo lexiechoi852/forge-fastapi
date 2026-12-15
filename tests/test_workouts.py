@@ -4,9 +4,9 @@ import uuid
 import pytest
 
 from app.core.database import get_session
-from app.enums import ActivityType, TrackingType
+from app.enums import ActivityType, LoadType, TrackingType
 from app.main import app
-from app.models import Exercise, Workout, WorkoutExercise, WorkoutSet
+from app.models import Exercise, ExerciseFamily, Workout, WorkoutExercise, WorkoutSet
 from app.services import exercises, workouts
 
 
@@ -20,6 +20,7 @@ def build_workout(user_id):
         name="Bench press",
         description=None,
         tracking_type=TrackingType.REPS,
+        family_id=uuid.uuid4(),
         user_id=user_id,
     )
     workout_id = uuid.uuid4()
@@ -71,6 +72,7 @@ def test_exercises_are_listed_without_user_id(client, make_token, monkeypatch):
         name="Squat",
         description="Back squat",
         tracking_type=TrackingType.REPS,
+        family_id=uuid.uuid4(),
         user_id=user_id,
     )
     monkeypatch.setattr(exercises, "get_exercises", lambda session, uid: [squat] if uid == user_id else [])
@@ -84,10 +86,16 @@ def test_exercises_are_listed_without_user_id(client, make_token, monkeypatch):
 
 
 class RecordingSession:
-    def __init__(self, owned_exercise_ids=()):
+    def __init__(self, owned_exercise_ids=(), family_ids=()):
         self.added = []
         self.statements = []
         self.owned_exercise_ids = list(owned_exercise_ids)
+        self.family_ids = set(family_ids)
+
+    def get(self, model, id):
+        if model is ExerciseFamily and id in self.family_ids:
+            return ExerciseFamily(id=id, name="Squat")
+        return None
 
     def exec(self, statement):
         self.statements.append(statement)
@@ -112,8 +120,8 @@ class RecordingSession:
 
 @pytest.fixture
 def use_session(client):
-    def _install(owned_exercise_ids=()):
-        session = RecordingSession(owned_exercise_ids)
+    def _install(owned_exercise_ids=(), family_ids=()):
+        session = RecordingSession(owned_exercise_ids, family_ids)
         app.dependency_overrides[get_session] = lambda: session
         return session
 
@@ -167,28 +175,63 @@ def test_ownership_check_queries_only_the_callers_exercises(client, make_token, 
     )
 
 
-def test_created_exercise_is_trimmed_and_hides_user_id(client, make_token, use_session):
-    session = use_session()
+SQUAT_FAMILY_ID = uuid.uuid4()
 
-    response = client.post(
-        "/exercises", headers=auth(make_token()), json={"name": "  Squat  ", "tracking_type": "reps"}
-    )
+
+def exercise_body(name="Split squat", family_id=SQUAT_FAMILY_ID, load_types=("bodyweight", "dumbbell")):
+    return {
+        "name": name,
+        "tracking_type": "reps",
+        "family_id": str(family_id),
+        "load_types": list(load_types),
+    }
+
+
+def test_created_exercise_is_trimmed_and_hides_user_id(client, make_token, use_session):
+    session = use_session(family_ids=[SQUAT_FAMILY_ID])
+
+    response = client.post("/exercises", headers=auth(make_token()), json=exercise_body(name="  Squat  "))
 
     assert response.status_code == 201
     body = response.json()
     assert body["name"] == "Squat"
     assert "user_id" not in body
-    [exercise] = session.added
+    [exercise, *loads] = session.added
     assert exercise.name == "Squat"
+    assert exercise.family_id == SQUAT_FAMILY_ID
+    assert [(l.exercise_id, l.load_type, l.position) for l in loads] == [
+        (exercise.id, LoadType.BODYWEIGHT, 1),
+        (exercise.id, LoadType.DUMBBELL, 2),
+    ]
+
+
+def test_exercise_in_an_unknown_family_is_rejected(client, make_token, use_session):
+    session = use_session(family_ids=[])
+
+    response = client.post("/exercises", headers=auth(make_token()), json=exercise_body())
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": "Exercise family not found."}
+    assert session.added == []
+
+
+@pytest.mark.parametrize("load_types", [[], ["dumbbell", "dumbbell"], ["anvil"]])
+def test_invalid_load_types_are_rejected(client, make_token, use_session, load_types):
+    session = use_session(family_ids=[SQUAT_FAMILY_ID])
+
+    response = client.post(
+        "/exercises", headers=auth(make_token()), json=exercise_body(load_types=load_types)
+    )
+
+    assert response.status_code == 422
+    assert session.added == []
 
 
 @pytest.mark.parametrize("name", ["", "   ", "x" * 101])
 def test_invalid_exercise_names_are_rejected(client, make_token, use_session, name):
-    session = use_session()
+    session = use_session(family_ids=[SQUAT_FAMILY_ID])
 
-    response = client.post(
-        "/exercises", headers=auth(make_token()), json={"name": name, "tracking_type": "reps"}
-    )
+    response = client.post("/exercises", headers=auth(make_token()), json=exercise_body(name=name))
 
     assert response.status_code == 422
     assert session.added == []
