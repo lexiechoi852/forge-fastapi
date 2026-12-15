@@ -10,3 +10,12 @@ dependencies = [
     "pyjwt[crypto]>=2.15.1",
     "sqlmodel>=0.0.47",
 ]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
