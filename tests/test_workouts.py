@@ -1,0 +1,116 @@
+import datetime
+import uuid
+
+from app.core.database import get_session
+from app.enums import ActivityType, TrackingType
+from app.main import app
+from app.models import Exercise, Workout, WorkoutExercise, WorkoutSet
+from app.services import exercises, workouts
+
+
+def auth(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+def build_workout(user_id):
+    bench = Exercise(
+        id=uuid.uuid4(),
+        name="Bench press",
+        description=None,
+        tracking_type=TrackingType.REPS,
+        user_id=user_id,
+    )
+    workout_id = uuid.uuid4()
+    entry_id = uuid.uuid4()
+    return Workout(
+        id=workout_id,
+        date=datetime.date(2026, 12, 15),
+        notes="Felt strong",
+        activity_type=ActivityType.STRENGTH_TRAINING,
+        user_id=user_id,
+        workout_exercises=[
+            WorkoutExercise(
+                id=entry_id,
+                notes=None,
+                workout_id=workout_id,
+                exercise_id=bench.id,
+                exercise=bench,
+                workout_sets=[
+                    WorkoutSet(id=uuid.uuid4(), reps=8, workout_exercise_id=entry_id),
+                    WorkoutSet(id=uuid.uuid4(), reps=6, workout_exercise_id=entry_id),
+                ],
+            )
+        ],
+    )
+
+
+def test_workouts_are_returned_with_nested_exercises_and_sets(client, make_token, monkeypatch):
+    user_id = uuid.uuid4()
+    monkeypatch.setattr(workouts, "get_workouts", lambda session, uid: [build_workout(uid)])
+
+    response = client.get("/workouts", headers=auth(make_token(sub=str(user_id))))
+
+    assert response.status_code == 200
+    [workout] = response.json()
+    assert workout["date"] == "2026-12-15"
+    assert workout["activity_type"] == "strength_training"
+    assert "user_id" not in workout
+    [entry] = workout["exercises"]
+    assert entry["exercise"]["name"] == "Bench press"
+    assert entry["exercise"]["tracking_type"] == "reps"
+    assert "user_id" not in entry["exercise"]
+    assert [s["reps"] for s in entry["sets"]] == [8, 6]
+
+
+def test_exercises_are_listed_without_user_id(client, make_token, monkeypatch):
+    user_id = uuid.uuid4()
+    squat = Exercise(
+        id=uuid.uuid4(),
+        name="Squat",
+        description="Back squat",
+        tracking_type=TrackingType.REPS,
+        user_id=user_id,
+    )
+    monkeypatch.setattr(exercises, "get_exercises", lambda session, uid: [squat] if uid == user_id else [])
+
+    response = client.get("/exercises", headers=auth(make_token(sub=str(user_id))))
+
+    assert response.status_code == 200
+    assert response.json() == [
+        {"id": str(squat.id), "name": "Squat", "description": "Back squat", "tracking_type": "reps"}
+    ]
+
+
+class RecordingSession:
+    def __init__(self):
+        self.added = []
+
+    def add(self, obj):
+        self.added.append(obj)
+
+    def flush(self):
+        pass
+
+    def commit(self):
+        pass
+
+    def refresh(self, obj):
+        pass
+
+    def rollback(self):
+        pass
+
+
+def test_created_workout_keeps_its_activity_type(client, make_token):
+    session = RecordingSession()
+    app.dependency_overrides[get_session] = lambda: session
+
+    response = client.post(
+        "/workouts",
+        headers=auth(make_token()),
+        json={"date": "2026-12-15", "activity_type": "bouldering", "exercises": []},
+    )
+
+    assert response.status_code == 200
+    [workout] = session.added
+    assert workout.activity_type == ActivityType.BOULDERING

@@ -4,13 +4,13 @@ from sqlmodel import Session
 from app.core.security import get_current_user
 from app.core.database import get_session
 
-from app.schemas import ExerciseCreate, WorkoutCreate
+from app.schemas import ExerciseCreate, ExerciseRead, WorkoutCreate, WorkoutRead
 from app.services import exercises, workouts
 
 router = APIRouter()
 
 
-@router.get("/workouts")
+@router.get("/workouts", response_model=list[WorkoutRead])
 def get_workouts(
     session: Session = Depends(get_session),
     user: dict = Depends(get_current_user)
@@ -24,6 +24,13 @@ def create_workout(
     user: dict = Depends(get_current_user),
 ):
     return workouts.create_workout(session, user["id"], input)
+
+@router.get("/exercises", response_model=list[ExerciseRead])
+def get_exercises(
+    session: Session = Depends(get_session),
+    user: dict = Depends(get_current_user),
+):
+    return exercises.get_exercises(session, user["id"])
 
 @router.post("/exercises")
 def create_exercise(

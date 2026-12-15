@@ -22,7 +22,7 @@ def create_exercise(session: Session, user_id: uuid.UUID, input: ExerciseCreate)
 
 def get_exercises(session: Session, user_id: uuid.UUID) -> list[Exercise]:
     statement = (
-        select(Exercise).where(Exercise.user_id == user_id)
+        select(Exercise).where(Exercise.user_id == user_id).order_by(Exercise.name)
     )
 
     return list(session.exec(statement).all())

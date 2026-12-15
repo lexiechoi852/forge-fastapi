@@ -1,15 +1,30 @@
 import uuid
+from typing import Any, cast
 
-from sqlmodel import Session, select
+from sqlalchemy.orm import QueryableAttribute, selectinload
+from sqlmodel import Session, col, select
 
 from app.models import Workout, WorkoutExercise, WorkoutSet
 from app.schemas import WorkoutCreate, WorkoutExerciseCreate, WorkoutSetCreate
 
 
 
+def _relationship(attribute: object) -> QueryableAttribute[Any]:
+    # SQLModel types a relationship as its loaded value (list[...] or a model),
+    # but on the class it is the SQLAlchemy attribute that loader options need.
+    return cast(QueryableAttribute[Any], attribute)
+
+
 def get_workouts(session: Session, user_id: uuid.UUID) -> list[Workout]:
+    workout_exercises = selectinload(_relationship(Workout.workout_exercises))
     statement = (
-        select(Workout).where(Workout.user_id == user_id)
+        select(Workout)
+        .where(Workout.user_id == user_id)
+        .order_by(col(Workout.date).desc())
+        .options(
+            workout_exercises.selectinload(_relationship(WorkoutExercise.exercise)),
+            workout_exercises.selectinload(_relationship(WorkoutExercise.workout_sets)),
+        )
     )
     return list(session.exec(statement).all())
 
@@ -44,6 +59,7 @@ def _build_workout(user_id: uuid.UUID, input: WorkoutCreate) -> Workout:
     return Workout(
         date=input.date,
         notes=input.notes,
+        activity_type=input.activity_type,
         user_id=user_id
     )
 

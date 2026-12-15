@@ -1,7 +1,7 @@
 import datetime
 import uuid
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.enums import ActivityType, TrackingType
 
@@ -25,6 +25,35 @@ class ExerciseCreate(BaseModel):
     description: str | None = None
     tracking_type: TrackingType
 
-class WorkoutRead(BaseModel):
+class ExerciseRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: uuid.UUID
+    name: str
+    description: str | None
+    tracking_type: TrackingType
+
+class WorkoutSetRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    reps: int | None
+    duration: int | None
+
+class WorkoutExerciseRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    notes: str | None
+    exercise: ExerciseRead
+    sets: list[WorkoutSetRead] = Field(validation_alias="workout_sets")
+
+class WorkoutRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    date: datetime.date
+    notes: str | None
+    activity_type: ActivityType
+    exercises: list[WorkoutExerciseRead] = Field(validation_alias="workout_exercises")
 
