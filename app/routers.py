@@ -35,13 +35,6 @@ def get_exercise_families(
 ):
     return exercises.get_exercise_families(session, user["id"])
 
-@router.get("/exercises", response_model=list[ExerciseRead])
-def get_exercises(
-    session: Session = Depends(get_session),
-    user: dict = Depends(get_current_user),
-):
-    return exercises.get_exercises(session, user["id"])
-
 @router.post("/exercises", response_model=ExerciseRead, status_code=201)
 def create_exercise(
     input: ExerciseCreate,

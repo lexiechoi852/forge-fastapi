@@ -76,24 +76,11 @@ def test_workouts_are_returned_with_nested_exercises_and_sets(client, make_token
     assert [s["reps"] for s in entry["sets"]] == [8, 6]
 
 
-def test_exercises_are_listed_without_user_id(client, make_token, monkeypatch):
-    user_id = uuid.uuid4()
-    squat = Exercise(
-        id=uuid.uuid4(),
-        name="Squat",
-        description="Back squat",
-        tracking_type=TrackingType.REPS,
-        family_id=uuid.uuid4(),
-        user_id=user_id,
-    )
-    monkeypatch.setattr(exercises, "get_exercises", lambda session, uid: [squat] if uid == user_id else [])
+def test_exercises_are_no_longer_listed(client, make_token):
+    # GET /exercise-families replaced the listing; POST /exercises remains.
+    response = client.get("/exercises", headers=auth(make_token()))
 
-    response = client.get("/exercises", headers=auth(make_token(sub=str(user_id))))
-
-    assert response.status_code == 200
-    assert response.json() == [
-        {"id": str(squat.id), "name": "Squat", "description": "Back squat", "tracking_type": "reps"}
-    ]
+    assert response.status_code == 405
 
 
 def make_exercise(
