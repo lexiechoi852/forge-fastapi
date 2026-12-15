@@ -24,3 +24,7 @@ class ExerciseCreate(BaseModel):
     name: str
     description: str | None = None
     tracking_type: TrackingType
+
+class WorkoutRead(BaseModel):
+    id: uuid.UUID
+
