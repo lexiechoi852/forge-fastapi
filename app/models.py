@@ -35,7 +35,11 @@ class Workout(SQLModel, table=True):
         ),
     )
 
-    workout_exercises: list["WorkoutExercise"] = Relationship(back_populates="workout") 
+    # Postgres removes a workout's exercises and sets (ON DELETE CASCADE); the ORM
+    # leaves that to it instead of loading the children first.
+    workout_exercises: list["WorkoutExercise"] = Relationship(
+        back_populates="workout", passive_deletes="all"
+    )
     user_id: uuid.UUID = Field(foreign_key="neon_auth.user.id", index=True)
 
 class ExerciseFamily(SQLModel, table=True):
@@ -123,7 +127,7 @@ class WorkoutExercise(SQLModel, table=True):
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     notes: str | None = Field(sa_type=TEXT, default=None)
 
-    workout_id: uuid.UUID = Field(foreign_key="workout.id", index=True)
+    workout_id: uuid.UUID = Field(foreign_key="workout.id", index=True, ondelete="CASCADE")
     workout: "Workout" = Relationship(back_populates="workout_exercises")
     exercise_id: uuid.UUID = Field(foreign_key="exercise.id", index=True)
     exercise: "Exercise" = Relationship(back_populates="workout_exercises")
@@ -131,6 +135,7 @@ class WorkoutExercise(SQLModel, table=True):
     load_type: LoadType | None = Field(default=None, sa_type=_pg_enum(LoadType, "load_type"))
     workout_sets: list['WorkoutSet'] = Relationship(
         back_populates="workout_exercise",
+        passive_deletes="all",
         sa_relationship_kwargs={"order_by": "WorkoutSet.position"},
     )
 
@@ -147,7 +152,9 @@ class WorkoutSet(SQLModel, table=True):
     duration: int | None = Field(default=None)
     weight_kg: Decimal | None = Field(default=None, max_digits=6, decimal_places=2)
 
-    workout_exercise_id: uuid.UUID = Field(foreign_key="workout_exercise.id", index=True)
+    workout_exercise_id: uuid.UUID = Field(
+        foreign_key="workout_exercise.id", index=True, ondelete="CASCADE"
+    )
     workout_exercise: "WorkoutExercise" = Relationship(back_populates="workout_sets")
 
 
