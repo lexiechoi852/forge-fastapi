@@ -126,8 +126,13 @@ class RecordingSession:
 
     def exec(self, statement):
         self.statements.append(statement)
+        # Any SELECT returns these rows, whatever it asked for.
         rows = self.known_exercises
-        return type("Result", (), {"all": lambda self: rows})()
+        return type(
+            "Result",
+            (),
+            {"all": lambda self: rows, "first": lambda self: rows[0] if rows else None},
+        )()
 
     def add(self, obj):
         self.added.append(obj)
@@ -187,6 +192,54 @@ def test_workout_with_an_unowned_exercise_is_rejected(client, make_token, use_se
 
 def compiled(statement):
     return str(statement.compile(dialect=postgresql.dialect()))
+
+
+def test_one_workout_is_returned_by_id(client, make_token, use_session):
+    user_id = uuid.uuid4()
+    workout = build_workout(user_id)
+    use_session(known_exercises=[workout])
+
+    response = client.get(f"/workouts/{workout.id}", headers=auth(make_token(sub=str(user_id))))
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["id"] == str(workout.id)
+    assert "user_id" not in body
+    [entry] = body["exercises"]
+    assert entry["exercise"]["name"] == "Bench press"
+    assert [s["reps"] for s in entry["sets"]] == [8, 6]
+
+
+def test_workout_lookup_is_limited_to_the_callers_own_workouts(client, make_token, use_session):
+    # Guards against IDOR: the id in the URL alone must never be enough.
+    user_id = uuid.uuid4()
+    workout_id = uuid.uuid4()
+    session = use_session(known_exercises=[])
+
+    client.get(f"/workouts/{workout_id}", headers=auth(make_token(sub=str(user_id))))
+
+    [query] = session.statements
+    params = set(query.compile().params.values())
+    assert {user_id, workout_id} <= params
+    assert "workout.user_id =" in compiled(query)
+    assert "workout.id =" in compiled(query)
+
+
+def test_a_workout_that_is_missing_or_not_yours_is_not_found(client, make_token, use_session):
+    use_session(known_exercises=[])
+
+    response = client.get(f"/workouts/{uuid.uuid4()}", headers=auth(make_token()))
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Workout not found."}
+
+
+def test_a_malformed_workout_id_is_rejected(client, make_token, use_session):
+    use_session()
+
+    response = client.get("/workouts/abc", headers=auth(make_token()))
+
+    assert response.status_code == 422
 
 
 def test_workout_check_sees_the_callers_and_built_in_exercises(client, make_token, use_session):

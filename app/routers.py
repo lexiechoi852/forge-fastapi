@@ -1,3 +1,5 @@
+import uuid
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlmodel import Session
 
@@ -16,6 +18,19 @@ def get_workouts(
     user: dict = Depends(get_current_user)
 ):
     return workouts.get_workouts(session, user["id"])
+
+@router.get("/workouts/{workout_id}", response_model=WorkoutRead)
+def get_workout(
+    workout_id: uuid.UUID,
+    session: Session = Depends(get_session),
+    user: dict = Depends(get_current_user),
+):
+    # Someone else's workout gets the same 404 as a missing one, so an id
+    # never reveals whether it exists.
+    workout = workouts.get_workout(session, user["id"], workout_id)
+    if workout is None:
+        raise HTTPException(status_code=404, detail="Workout not found.")
+    return workout
 
 @router.post("/workouts", response_model=WorkoutRead, status_code=201)
 def create_workout(

@@ -21,18 +21,32 @@ class UnknownExerciseError(InvalidWorkoutError):
         super().__init__("One or more exercises were not found.")
 
 
-def get_workouts(session: Session, user_id: uuid.UUID) -> list[Workout]:
+def _with_exercises_and_sets():
     workout_exercises = selectinload(relationship_attr(Workout.workout_exercises))
+    return (
+        workout_exercises.selectinload(relationship_attr(WorkoutExercise.exercise)),
+        workout_exercises.selectinload(relationship_attr(WorkoutExercise.workout_sets)),
+    )
+
+
+def get_workouts(session: Session, user_id: uuid.UUID) -> list[Workout]:
     statement = (
         select(Workout)
         .where(Workout.user_id == user_id)
         .order_by(col(Workout.date).desc())
-        .options(
-            workout_exercises.selectinload(relationship_attr(WorkoutExercise.exercise)),
-            workout_exercises.selectinload(relationship_attr(WorkoutExercise.workout_sets)),
-        )
+        .options(*_with_exercises_and_sets())
     )
     return list(session.exec(statement).all())
+
+
+def get_workout(session: Session, user_id: uuid.UUID, workout_id: uuid.UUID) -> Workout | None:
+    """One of the caller's workouts, or None if it does not exist or belongs to someone else."""
+    statement = (
+        select(Workout)
+        .where(Workout.id == workout_id, Workout.user_id == user_id)
+        .options(*_with_exercises_and_sets())
+    )
+    return session.exec(statement).first()
 
 
 def _check_against_exercises(session: Session, user_id: uuid.UUID, input: WorkoutCreate):
