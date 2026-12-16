@@ -32,6 +32,22 @@ def get_workout(
         raise HTTPException(status_code=404, detail="Workout not found.")
     return workout
 
+@router.put("/workouts/{workout_id}", response_model=WorkoutRead)
+def replace_workout(
+    workout_id: uuid.UUID,
+    input: WorkoutCreate,
+    session: Session = Depends(get_session),
+    user: dict = Depends(get_current_user),
+):
+    # The body is a whole workout, as for POST; it replaces what was saved.
+    try:
+        workout = workouts.replace_workout(session, user["id"], workout_id, input)
+    except workouts.InvalidWorkoutError as error:
+        raise HTTPException(status_code=422, detail=str(error))
+    if workout is None:
+        raise HTTPException(status_code=404, detail="Workout not found.")
+    return workout
+
 @router.delete("/workouts/{workout_id}", status_code=204)
 def delete_workout(
     workout_id: uuid.UUID,

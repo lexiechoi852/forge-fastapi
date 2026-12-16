@@ -1,4 +1,5 @@
 import datetime
+import re
 import uuid
 from decimal import Decimal
 
@@ -112,13 +113,21 @@ def make_exercise(
 
 
 class RecordingSession:
-    def __init__(self, known_exercises=(), family_ids=()):
+    def __init__(self, known_exercises=(), family_ids=(), workouts=None):
         self.added = []
         self.statements = []
         # What any SELECT returns: the variations the query is allowed to see.
         self.known_exercises = list(known_exercises)
+        # When given, queries on the workout table see these instead.
+        self.workouts = None if workouts is None else list(workouts)
         self.family_ids = set(family_ids)
         self.committed = False
+
+    def _rows_for(self, statement):
+        # "FROM workout" followed by a non-word character, so workout_exercise does not count.
+        if self.workouts is not None and re.search(r"FROM workout\b", compiled(statement)):
+            return self.workouts
+        return self.known_exercises
 
     def get(self, model, id):
         if model is ExerciseFamily and id in self.family_ids:
@@ -127,8 +136,7 @@ class RecordingSession:
 
     def exec(self, statement):
         self.statements.append(statement)
-        # Any SELECT returns these rows, whatever it asked for.
-        rows = self.known_exercises
+        rows = self._rows_for(statement)
         return type(
             "Result",
             (),
@@ -158,8 +166,8 @@ class RecordingSession:
 
 @pytest.fixture
 def use_session(client):
-    def _install(known_exercises=(), family_ids=()):
-        session = RecordingSession(known_exercises, family_ids)
+    def _install(known_exercises=(), family_ids=(), workouts=None):
+        session = RecordingSession(known_exercises, family_ids, workouts)
         app.dependency_overrides[get_session] = lambda: session
         return session
 
@@ -504,3 +512,95 @@ def test_deleting_a_workout_that_is_missing_or_not_yours_is_not_found(
 
     assert response.status_code == 404
     assert response.json() == {"detail": "Workout not found."}
+
+
+def statements_starting_with(session, prefix):
+    return [s for s in session.statements if compiled(s).startswith(prefix)]
+
+
+def test_replacing_a_workout_updates_it_and_swaps_its_exercises(client, make_token, use_session):
+    user_id = uuid.uuid4()
+    workout = build_workout(user_id)
+    squat = make_exercise()
+    session = use_session(known_exercises=[squat], workouts=[workout])
+    body = workout_body(squat.id)
+    body["date"] = "2026-12-14"
+    body["notes"] = "Moved to Monday"
+    body["exercises"][0]["notes"] = "Knees out"
+    body["exercises"][0]["sets"] = [{"reps": 5}, {"reps": 3}]
+
+    response = client.put(
+        f"/workouts/{workout.id}", headers=auth(make_token(sub=str(user_id))), json=body
+    )
+
+    assert response.status_code == 200
+    assert response.json()["id"] == str(workout.id)
+    # The workout row keeps its id and takes the new fields.
+    assert (workout.date, workout.activity_type, workout.notes) == (
+        datetime.date(2026, 12, 14),
+        ActivityType.BOULDERING,
+        "Moved to Monday",
+    )
+    # Its old exercises are removed in one statement; their sets go by cascade.
+    [removal] = statements_starting_with(session, "DELETE FROM workout_exercise ")
+    assert "workout_exercise.workout_id =" in compiled(removal)
+    assert workout.id in removal.compile().params.values()
+    # The new ones are inserted in their place.
+    [entry] = [obj for obj in session.added if isinstance(obj, WorkoutExercise)]
+    assert (entry.workout_id, entry.exercise_id, entry.notes) == (workout.id, squat.id, "Knees out")
+    saved_sets = [obj for obj in session.added if isinstance(obj, WorkoutSet)]
+    assert [(s.workout_exercise_id, s.position, s.reps) for s in saved_sets] == [
+        (entry.id, 1, 5),
+        (entry.id, 2, 3),
+    ]
+    assert session.committed
+
+
+def test_replace_is_limited_to_the_callers_own_workouts(client, make_token, use_session):
+    # Guards against IDOR: the workout is looked up by its id and its owner together.
+    user_id = uuid.uuid4()
+    workout_id = uuid.uuid4()
+    session = use_session(workouts=[])
+
+    client.put(f"/workouts/{workout_id}", headers=auth(make_token(sub=str(user_id))), json=workout_body())
+
+    [lookup] = statements_starting_with(session, "SELECT")
+    sql = compiled(lookup)
+    assert "FROM workout " in sql
+    assert "workout.id =" in sql
+    assert "workout.user_id =" in sql
+    assert {user_id, workout_id} <= set(lookup.compile().params.values())
+
+
+def test_replacing_a_workout_that_is_missing_or_not_yours_is_not_found(
+    client, make_token, use_session
+):
+    session = use_session(workouts=[])
+
+    response = client.put(f"/workouts/{uuid.uuid4()}", headers=auth(make_token()), json=workout_body())
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Workout not found."}
+    assert statements_starting_with(session, "DELETE") == []
+    assert session.added == []
+    assert not session.committed
+
+
+def test_an_invalid_replacement_leaves_the_workout_unchanged(client, make_token, use_session):
+    # Every rule is checked before anything is written, so nothing is lost on a 422.
+    user_id = uuid.uuid4()
+    workout = build_workout(user_id)
+    session = use_session(known_exercises=[], workouts=[workout])
+    body = workout_body(uuid.uuid4())
+    body["date"] = "2026-12-14"
+
+    response = client.put(
+        f"/workouts/{workout.id}", headers=auth(make_token(sub=str(user_id))), json=body
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": "One or more exercises were not found."}
+    assert statements_starting_with(session, "DELETE") == []
+    assert session.added == []
+    assert workout.date == datetime.date(2026, 12, 15)
+    assert not session.committed

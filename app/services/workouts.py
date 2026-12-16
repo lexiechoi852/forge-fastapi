@@ -96,16 +96,7 @@ def create_workout(session: Session, user_id: uuid.UUID, input: WorkoutCreate):
 
     try:
         session.flush()
-        
-        for exercise in input.exercises:
-            workout_exercise = _build_workout_exercise(workout.id, exercise)
-            session.add(workout_exercise)
-            session.flush()
-
-            for position, set in enumerate(exercise.sets, start=1):
-                workout_set = _build_workout_set(workout_exercise.id, position, set)
-                session.add(workout_set)
-
+        _add_exercises(session, workout.id, input.exercises)
         session.commit()
         session.refresh(workout)
     except Exception:
@@ -114,7 +105,47 @@ def create_workout(session: Session, user_id: uuid.UUID, input: WorkoutCreate):
 
     return workout
 
-    
+
+def replace_workout(
+    session: Session, user_id: uuid.UUID, workout_id: uuid.UUID, input: WorkoutCreate
+) -> Workout | None:
+    """Overwrite one of the caller's workouts with input; None if it does not exist or belongs to someone else.
+
+    The workout keeps its id. Its exercises and sets are deleted and inserted afresh,
+    all in one transaction, and only after every rule has passed.
+    """
+    statement = select(Workout).where(Workout.id == workout_id, Workout.user_id == user_id)
+    workout = session.exec(statement).first()
+    if workout is None:
+        return None
+    _check_against_exercises(session, user_id, input)
+
+    try:
+        workout.date = input.date
+        workout.activity_type = input.activity_type
+        workout.notes = input.notes
+        # Postgres removes each exercise's sets with it (ON DELETE CASCADE).
+        session.exec(delete(WorkoutExercise).where(col(WorkoutExercise.workout_id) == workout.id))
+        _add_exercises(session, workout.id, input.exercises)
+        session.commit()
+        session.refresh(workout)
+    except Exception:
+        session.rollback()
+        raise
+
+    return workout
+
+
+def _add_exercises(session: Session, workout_id: uuid.UUID, exercises: list[WorkoutExerciseCreate]):
+    for exercise in exercises:
+        workout_exercise = _build_workout_exercise(workout_id, exercise)
+        session.add(workout_exercise)
+        session.flush()
+
+        for position, set in enumerate(exercise.sets, start=1):
+            workout_set = _build_workout_set(workout_exercise.id, position, set)
+            session.add(workout_set)
+
 
 def _build_workout(user_id: uuid.UUID, input: WorkoutCreate) -> Workout:
     return Workout(
