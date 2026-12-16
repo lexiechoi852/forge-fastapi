@@ -1,2 +1,6 @@
 __pycache__
 .env
+.env.production
+# Any other environment file holds real values too; only the sample is tracked.
+.env.*
+!.env.sample
