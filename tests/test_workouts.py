@@ -118,6 +118,7 @@ class RecordingSession:
         # What any SELECT returns: the variations the query is allowed to see.
         self.known_exercises = list(known_exercises)
         self.family_ids = set(family_ids)
+        self.committed = False
 
     def get(self, model, id):
         if model is ExerciseFamily and id in self.family_ids:
@@ -131,7 +132,12 @@ class RecordingSession:
         return type(
             "Result",
             (),
-            {"all": lambda self: rows, "first": lambda self: rows[0] if rows else None},
+            {
+                "all": lambda self: rows,
+                "first": lambda self: rows[0] if rows else None,
+                # For DELETE/UPDATE: how many rows matched.
+                "rowcount": len(rows),
+            },
         )()
 
     def add(self, obj):
@@ -141,7 +147,7 @@ class RecordingSession:
         pass
 
     def commit(self):
-        pass
+        self.committed = True
 
     def refresh(self, obj):
         pass
@@ -459,3 +465,42 @@ def test_exercise_families_group_variations_with_muscles_and_equipment(client, m
     assert user_id in catalog_query.compile().params.values()
     assert "exercise.user_id IS NULL" in compiled(catalog_query)
     assert "ORDER BY exercise_family.position, exercise.name" in compiled(catalog_query)
+
+
+def test_deleting_your_workout_returns_no_content(client, make_token, use_session):
+    user_id = uuid.uuid4()
+    workout = build_workout(user_id)
+    session = use_session(known_exercises=[workout])
+
+    response = client.delete(f"/workouts/{workout.id}", headers=auth(make_token(sub=str(user_id))))
+
+    assert response.status_code == 204
+    assert response.content == b""
+    assert session.committed
+
+
+def test_delete_is_limited_to_the_callers_own_workouts(client, make_token, use_session):
+    # Guards against IDOR: one DELETE that matches the id and the owner together.
+    user_id = uuid.uuid4()
+    workout_id = uuid.uuid4()
+    session = use_session(known_exercises=[])
+
+    client.delete(f"/workouts/{workout_id}", headers=auth(make_token(sub=str(user_id))))
+
+    [statement] = session.statements
+    sql = compiled(statement)
+    assert sql.startswith("DELETE FROM workout ")
+    assert "workout.id =" in sql
+    assert "workout.user_id =" in sql
+    assert {user_id, workout_id} <= set(statement.compile().params.values())
+
+
+def test_deleting_a_workout_that_is_missing_or_not_yours_is_not_found(
+    client, make_token, use_session
+):
+    use_session(known_exercises=[])
+
+    response = client.delete(f"/workouts/{uuid.uuid4()}", headers=auth(make_token()))
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Workout not found."}

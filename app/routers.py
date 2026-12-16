@@ -32,6 +32,16 @@ def get_workout(
         raise HTTPException(status_code=404, detail="Workout not found.")
     return workout
 
+@router.delete("/workouts/{workout_id}", status_code=204)
+def delete_workout(
+    workout_id: uuid.UUID,
+    session: Session = Depends(get_session),
+    user: dict = Depends(get_current_user),
+):
+    # As with GET, someone else's workout looks the same as a missing one.
+    if not workouts.delete_workout(session, user["id"], workout_id):
+        raise HTTPException(status_code=404, detail="Workout not found.")
+
 @router.post("/workouts", response_model=WorkoutRead, status_code=201)
 def create_workout(
     input: WorkoutCreate,

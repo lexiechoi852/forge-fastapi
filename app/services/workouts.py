@@ -1,7 +1,7 @@
 import uuid
 
 from sqlalchemy.orm import selectinload
-from sqlmodel import Session, col, select
+from sqlmodel import Session, col, delete, select
 
 from app.enums import TrackingType
 from app.models import Exercise, Workout, WorkoutExercise, WorkoutSet
@@ -47,6 +47,19 @@ def get_workout(session: Session, user_id: uuid.UUID, workout_id: uuid.UUID) -> 
         .options(*_with_exercises_and_sets())
     )
     return session.exec(statement).first()
+
+
+def delete_workout(session: Session, user_id: uuid.UUID, workout_id: uuid.UUID) -> bool:
+    """Delete one of the caller's workouts; False if it does not exist or belongs to someone else.
+
+    Postgres removes the workout's exercises and sets with it (ON DELETE CASCADE).
+    """
+    statement = delete(Workout).where(
+        col(Workout.id) == workout_id, col(Workout.user_id) == user_id
+    )
+    result = session.exec(statement)
+    session.commit()
+    return result.rowcount > 0
 
 
 def _check_against_exercises(session: Session, user_id: uuid.UUID, input: WorkoutCreate):
