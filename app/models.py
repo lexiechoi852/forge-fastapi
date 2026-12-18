@@ -122,7 +122,7 @@ class ExerciseMuscle(SQLModel, table=True):
 
 
 class WorkoutExercise(SQLModel, table=True):
-    __tablename__: str = "workout_exercise"
+    __tablename__ = "workout_exercise"  # pyright: ignore[reportAssignmentType]  (SQLModel types this as declared_attr)
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     notes: str | None = Field(sa_type=TEXT, default=None)
@@ -140,7 +140,7 @@ class WorkoutExercise(SQLModel, table=True):
     )
 
 class WorkoutSet(SQLModel, table=True):
-    __tablename__: str = "workout_set"
+    __tablename__ = "workout_set"  # pyright: ignore[reportAssignmentType]  (SQLModel types this as declared_attr)
     __table_args__ = (
         CheckConstraint("weight_kg >= 0", name="ck_workout_set_weight_kg_non_negative"),
         CheckConstraint("position >= 1", name="ck_workout_set_position_positive"),
