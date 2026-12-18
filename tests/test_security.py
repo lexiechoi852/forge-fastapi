@@ -8,6 +8,7 @@ import uuid
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
+from app.core import security
 from tests.conftest import ISSUER
 
 
@@ -88,3 +89,29 @@ def test_hs256_token_signed_with_the_public_key_is_rejected(client, neon_key):
     signature = hmac.new(public_pem, f"{header}.{payload}".encode(), hashlib.sha256).digest()
 
     assert get_workouts(client, f"{header}.{payload}.{b64url(signature)}").status_code == 401
+
+
+def test_allowed_user_is_accepted_when_an_allowlist_is_set(client, make_token, requested_user_ids, monkeypatch):
+    owner = uuid.uuid4()
+    monkeypatch.setattr(security.settings, "ALLOWED_USER_IDS", [owner])
+
+    response = get_workouts(client, make_token(sub=str(owner)))
+
+    assert response.status_code == 200
+    assert requested_user_ids == [owner]
+
+
+def test_other_signed_in_user_is_forbidden_when_an_allowlist_is_set(client, make_token, requested_user_ids, monkeypatch):
+    monkeypatch.setattr(security.settings, "ALLOWED_USER_IDS", [uuid.uuid4()])
+
+    response = get_workouts(client, make_token(sub=str(uuid.uuid4())))
+
+    assert response.status_code == 403
+    assert requested_user_ids == []
+
+
+def test_any_signed_in_user_is_accepted_when_the_allowlist_is_empty(client, make_token, requested_user_ids):
+    user_id = uuid.uuid4()
+
+    assert get_workouts(client, make_token(sub=str(user_id))).status_code == 200
+    assert requested_user_ids == [user_id]

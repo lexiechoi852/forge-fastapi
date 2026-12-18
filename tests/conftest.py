@@ -70,6 +70,8 @@ def requested_user_ids(monkeypatch):
 @pytest.fixture
 def client(neon_key, monkeypatch, requested_user_ids):
     monkeypatch.setattr(security, "jwks_client", FakeJWKSClient(neon_key.public_key()))
+    # Start every test open to all users, whatever the developer's own .env says.
+    monkeypatch.setattr(security.settings, "ALLOWED_USER_IDS", [])
     app.dependency_overrides[get_session] = lambda: None
     yield TestClient(app)
     app.dependency_overrides.clear()

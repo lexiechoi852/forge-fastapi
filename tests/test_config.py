@@ -1,3 +1,4 @@
+import uuid
 from typing import Any
 
 from fastapi.testclient import TestClient
@@ -86,3 +87,16 @@ def test_production_opens_a_fresh_connection_per_request():
 
 def test_development_keeps_a_connection_pool():
     assert isinstance(build_engine(make_settings(ENVIRONMENT="development")).pool, QueuePool)
+
+
+def test_allowed_user_ids_default_to_everyone(monkeypatch):
+    monkeypatch.delenv("ALLOWED_USER_IDS", raising=False)
+
+    assert make_settings().ALLOWED_USER_IDS == []
+
+
+def test_allowed_user_ids_are_read_as_a_comma_separated_list(monkeypatch):
+    first, second = uuid.uuid4(), uuid.uuid4()
+    monkeypatch.setenv("ALLOWED_USER_IDS", f" {first} ,{second},")
+
+    assert make_settings().ALLOWED_USER_IDS == [first, second]

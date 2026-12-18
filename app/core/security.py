@@ -55,4 +55,11 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(securit
             detail="Token does not contain a valid user ID",
         )
 
+    # Authorisation: a valid token proves who you are, not that this API is yours to use.
+    if settings.ALLOWED_USER_IDS and user_id not in settings.ALLOWED_USER_IDS:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This account is not allowed to use Forge",
+        )
+
     return {"id": user_id}
